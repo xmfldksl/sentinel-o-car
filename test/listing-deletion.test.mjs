@@ -301,13 +301,14 @@ test("삭제된 동일 ID가 현재 검색 결과에 다시 나타나면 deleted
   );
 });
 
-test("삭제된 차량이 새 ID의 같은 차량번호 대표로 다시 나타나면 현재 키로 복구한다", () => {
+test("삭제된 차량이 새 매물번호로 돌아오면 기존 가격 이력을 보존하고 현재 키도 복구한다", () => {
   const deleted = stateRecord({
     deletedAt:
       "2026-07-21T00:00:00.000Z"
   });
   const current = listing({
-    id: "43000000"
+    id: "43000000",
+    priceKrw: 32000000
   });
   const stateListings = {
     [deleted.id]: { ...deleted }
@@ -339,10 +340,13 @@ test("삭제된 차량이 새 ID의 같은 차량번호 대표로 다시 나타�
     result.events,
     []
   );
-  assert.equal(
-    stateListings[deleted.id],
-    undefined
-  );
+  const { deletedAt, ...previousFields } = deleted;
+  assert.deepEqual(stateListings[deleted.id], {
+    ...previousFields,
+    isRepresentative: false
+  });
+  assert.equal(stateListings[current.id].priceKrw, 32000000);
+  assert.equal(stateListings[current.id].isRepresentative, true);
   assert.equal(
     stateListings[current.id]
       .deletedAt,
@@ -395,11 +399,12 @@ test("listingId가 바뀌어도 현재 대표의 차량번호가 같으면 삭�
   );
 });
 
-test("현재 검색 결과에서 새 ID로 재등록된 동일 차량은 현재 대표 상태로 승계한다", () => {
+test("동일 차량의 새 매물번호는 기존 상태를 보존하며 현재 대표로 지정한다", () => {
   const previous = stateRecord();
   const current = listing({
     id: "43000000",
-    mileageKm: 151000
+    mileageKm: 151000,
+    priceKrw: 32000000
   });
   const stateListings = {
     [previous.id]: { ...previous }
@@ -440,10 +445,12 @@ test("현재 검색 결과에서 새 ID로 재등록된 동일 차량은 현재 
     result.events,
     []
   );
-  assert.equal(
-    stateListings[previous.id],
-    undefined
-  );
+  assert.deepEqual(stateListings[previous.id], {
+    ...previous,
+    isRepresentative: false
+  });
+  assert.equal(stateListings[current.id].priceKrw, 32000000);
+  assert.equal(stateListings[current.id].isRepresentative, true);
   assert.equal(
     stateListings[current.id]
       .previousListingId,

@@ -358,10 +358,8 @@ async function processProfile({
     const order = listingOrder;
     listingOrder += 1;
 
-    let { previous } = findPreviousListing(
-      previousListings,
-      listing
-    );
+    const previous =
+      previousListings[listing.id];
     const listTitle = resolveListingTitle(
       previous,
       listing
@@ -500,13 +498,15 @@ async function processProfile({
       profile
     );
 
-    ({ previous } = findPreviousListing(
-      previousListings,
-      analyzed
-    ));
-
     const enriched = {
       ...analyzed,
+      vehicleNo:
+        normalizeVehicleNo(
+          analyzed.vehicleNo
+        ) ??
+        normalizeVehicleNo(
+          previous?.vehicleNo
+        ),
       ...resolveListingTitle(
         previous,
         analyzed
@@ -575,7 +575,8 @@ async function processProfile({
     representatives,
     duplicates
   } = selectRepresentativeCandidates(
-    candidates
+    candidates,
+    previousListings
   );
 
   for (
@@ -613,29 +614,186 @@ async function processProfile({
         )
       ));
 
-  for (const candidate of representatives) {
-    const previousMatch = findPreviousListing(
-      previousListings,
-      candidate.listing
-    ).previous;
-    const deletionTracked = isSendCurrent
-      ? Boolean(previousMatch) &&
-        previousMatch.deletionTracked !== false
-      : true;
+  for (const representative of representatives) {
+    const group = [
+      representative,
+      ...duplicates
+        .filter(({ representative: owner }) =>
+          owner.listing.id ===
+            representative.listing.id
+        )
+        .map(({ duplicate }) => duplicate)
+    ];
 
-    applyRepresentativeState(
-      state.listings,
-      {
-        ...candidate,
-        stateRecord: {
-          ...candidate.stateRecord,
-          deletionTracked
-        }
-      }
+    const vehicleNo =
+      normalizeVehicleNo(
+        representative.listing.vehicleNo
+      );
+
+    const currentIds = new Set(
+      group.map(({ listing }) =>
+        String(listing.id)
+      )
     );
 
-    if (candidate.event) {
-      events.push(candidate.event);
+    const previousGroup =
+      Object.entries(previousListings)
+        .filter(([id, record]) =>
+          currentIds.has(String(id)) ||
+          (
+            vehicleNo &&
+            normalizeVehicleNo(
+              record?.vehicleNo
+            ) === vehicleNo
+          )
+        )
+        .map(([, record]) => record);
+
+    const confirmedActive =
+      previousGroup.some((record) =>
+        !record.deletedAt &&
+        Number.isFinite(record.priceKrw)
+      );
+
+    const deletedPrevious =
+      previousGroup.find((record) =>
+        Boolean(record.deletedAt)
+      );
+
+    const wasDeleted =
+      !confirmedActive &&
+      Boolean(deletedPrevious);
+
+    const orderedCandidates = [
+      ...group.filter((candidate) =>
+        candidate.listing.id !==
+          representative.listing.id
+      ),
+      representative
+    ];
+
+    for (const candidate of orderedCandidates) {
+      const listingId =
+        String(candidate.listing.id);
+
+      const exactPrevious =
+        previousListings[listingId];
+
+      const previousMatch =
+        findPreviousListing(
+          previousListings,
+          candidate.listing
+        );
+
+      const identityPrevious =
+        previousMatch.previous;
+
+      const deletionTracked = isSendCurrent
+        ? previousGroup.some((record) =>
+            record.deletionTracked !== false
+          )
+        : true;
+
+      const stateRecord = {
+        ...candidate.stateRecord,
+        deletionTracked
+      };
+
+      if (
+        !exactPrevious &&
+        identityPrevious
+      ) {
+        stateRecord.firstSeenAt =
+          identityPrevious.firstSeenAt ??
+          stateRecord.firstSeenAt;
+
+        if (
+          previousMatch.previousListingId &&
+          String(previousMatch.previousListingId) !==
+            listingId
+        ) {
+          stateRecord.previousListingId =
+            String(
+              previousMatch.previousListingId
+            );
+        }
+      }
+
+      if (isSendCurrent && wasDeleted) {
+        stateRecord.deletedAt =
+          deletedPrevious.deletedAt;
+      }
+
+      applyRepresentativeState(
+        state.listings,
+        {
+          ...candidate,
+          stateRecord,
+          isRepresentative:
+            listingId ===
+              String(representative.listing.id)
+        }
+      );
+    }
+
+    if (isSendCurrent) {
+      if (representative.event) {
+        events.push(representative.event);
+      }
+      continue;
+    }
+
+    if (!wasInitialized) {
+      continue;
+    }
+
+    if (wasDeleted) {
+      const relistedEvent =
+        createListingEvent({
+          runMode,
+          wasInitialized,
+          inspection: {
+            isRelisted: true
+          },
+          previous:
+            previousListings[
+              representative.listing.id
+            ],
+          listing: representative.listing,
+          detailSucceeded:
+            representative.detailSucceeded,
+          notifyPriceIncrease
+        });
+
+      if (relistedEvent) {
+        events.push(relistedEvent);
+      }
+
+      continue;
+    }
+
+    if (confirmedActive) {
+      for (const candidate of group) {
+        if (
+          candidate.event?.kind ===
+            "price_decrease" ||
+          candidate.event?.kind ===
+            "price_increase"
+        ) {
+          events.push(candidate.event);
+        }
+      }
+
+      continue;
+    }
+
+    const newCandidate = group.find(
+      (candidate) =>
+        candidate.event?.kind === "new"
+    );
+
+    if (newCandidate) {
+      events.push(newCandidate.event);
     }
   }
 

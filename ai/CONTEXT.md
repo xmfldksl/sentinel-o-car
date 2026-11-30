@@ -1,42 +1,53 @@
 # CONTEXT
 
-최종 갱신: 2026-11-01 / 작성자: claude
+최종 갱신: 2026-11-30 / 작성자: gpt
 (덮어쓰는 유일한 파일. 50줄 이내 유지.)
 
 ## 현재 목표
-- GitHub Actions workflow 삭제 후 공개 문서·에이전트 지침 정리 완료; 운영은 Mac launchd 단독
+- 매물번호별 가격변동 추적 개선 완료 및 운영 반영
 
 ## 최근 결정
-- GitHub Actions 삭제 (ai/DECISIONS.md 2026-10-28). 이번 문서 정리는 그 결정의 파생 작업이라 새 결정 없음
-- Claude 채팅의 MCP 직접 commit 도입 (ai/DECISIONS.md 2026-11-01). CLI는 작업 전 git pull 필수
+- 차량번호는 동일 차량 식별에 사용
+- 가격변동은 동일 매물번호의 마지막 확정 가격과 비교
+- 대표 변경과 무관하게 각 매물글의 가격 이력 보존
+- 렌트·리스 매물글 추적 유지
+- GitHub Actions는 운영에 사용하지 않음
 
 ## 진행 결과
-- 시작 HEAD d28ddf2 = origin/main, 작업 트리 clean
-- README.md(영·한), local/README.md, AGENTS.md, CODEX_START_PROMPT.md, package.json description, local/run.sh 주석, .env.local.example 주석에서 Actions 실행 전제 설명 제거 또는 로컬 방식으로 교체
-- local/README.md "GitHub Actions로 전환" 절 삭제; AGENTS.md·CODEX_START_PROMPT.md의 삭제된 workflow 읽기 지시를 local/README.md, local/run.sh로 교체
-- README 릴리즈 노트에 2026-10-28 workflow 삭제 항목 추가; 과거 릴리즈 노트의 Actions 언급은 보존
-- 검증: bash -n, test/local-runner.test.mjs 10 pass, JSON 유효, run.sh 권한 유지, diff --check 통과. 전체 npm test는 주석·문서만 변경이라 미반복(직전 245 pass)
-- 첫 commit 84275de (문서·지침·주석), 이후 AI 기록 commit
-- Mac launchd 운영 중, 매시 17분·47분, RunAtLoad=false; 자동 예약 실행과 Telegram 수신은 사용자 확인 완료
+- 동일 차량의 매물글 간 가격변동 오알림 수정
+- 기존 대표 유지 및 비대표 가격변동 알림 구현
+- 차량 단위 삭제·재등록 및 기존 v2 상태 호환성 유지
+- 신규 회귀 테스트 5개 통과
+- 전체 npm test 256개 통과, 실패 및 skip 없음
+- GitHub-hosted ubuntu-latest, Node.js 22에서 검증
+- git diff --check 통과
+- README 영문·한글 갱신 완료
+- 임시 회귀 테스트 workflow 삭제 완료
+- 작업 브랜치: review/2026-11-30-listing-price-history
+- 최종 코드 commit: 92cce3e1ea74df2f2c616ef42b950ea4b19bccfa
+- 문서 및 workflow 정리 commit: 4537b534247d74497b39edb0b25f1d63e52ac66a
+- main 병합 및 운영 맥 반영 대기
 
 ## 운영 제약
-- 실제 수집·Telegram 전송·상태 파일 변경·launchd 설정 변경·kickstart·local/run.sh 실행 금지
-- 코드·환경·외부 상태·로그·전원·잠자기·기존 자기호스팅 러너 유지
-- 링크·채팅 ID·토큰·인증 URL·API 응답 전문을 로그·AI 문서·Git에 남기지 않음
+- Mac launchd 단독 운영, 매시 17분·47분, RunAtLoad=false
+- 운영 상태 초기화 및 임의 변경 금지
+- 별도 승인 없이 실제 수집·Telegram 전송·kickstart 금지
+- launchd 설정 및 기존 운영 환경 유지
+- 비밀값과 인증 URL 기록 금지
 
-## 검증 근거
-- 테스트는 config.json, data/state.json, examples, fixtures만 읽음; 네트워크·자격 증명 미사용
+## 운영 경로
 - 상태: $HOME/Library/Application Support/sentinel-o-car/state.json
 - 로그: ~/Library/Logs/sentinel-o-car/YYYY-MM-DD.log
-- label: com.xmfldksl.sentinel-o-car, /bin/bash → 저장소 local/run.sh 직접 실행
+- label: com.xmfldksl.sentinel-o-car
 
 ## 다음 할 일
-- plist 템플릿 주석의 "workflow cron과 동일" 문구는 launchd 설정 원본이라 미수정; 필요 시 별도 결정
-- GitHub 계정 플래그와 Actions 제한은 2026-10-31 해제 확인. 자기호스팅 러너 서비스 정리는 별개 문제로 미확인 유지
-- Repository Secrets·Variables 정리 여부는 사용자 결정 대기
+- AI 기록 commit 후 main 병합
+- 운영 맥에서 git pull 및 npm test
+- 다음 정기 실행에서 정상 동작 확인
+- 기존 Secrets·Variables 및 자기호스팅 러너 정리는 별도 결정 대기
+- plist 템플릿의 기존 주석은 유지
 
 ## 최신 문서
-- Actions 잔존 설명 정리 보고: ai/notes/2026-10-29-claudecode-report-actions-reference-cleanup.md
-- Actions 잔존 설명 정리 인수인계: ai/notes/2026-10-29-claudecode-handoff-actions-reference-cleanup.md
-- workflow 삭제 보고: ai/notes/2026-10-28-claudecode-report-workflow-removal.md
-- 릴리즈 노트 보고: ai/notes/2026-10-13-claudecode-report-launchd-release-notes.md
+- ai/notes/2026-11-30-gpt-report-listing-price-history.md
+- ai/notes/2026-10-29-claudecode-report-actions-reference-cleanup.md
+- ai/notes/2026-10-28-claudecode-report-workflow-removal.md

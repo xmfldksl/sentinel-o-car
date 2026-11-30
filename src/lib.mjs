@@ -1467,6 +1467,20 @@ export function getListingInspection(
   listing,
   runMode
 ) {
+  if (
+    previous?.id != null &&
+    listing?.id != null &&
+    String(previous.id) !== String(listing.id)
+  ) {
+    return {
+      isNew: false,
+      isRelisted: hasDeletedAt(previous),
+      priceDropped: false,
+      priceIncreased: false,
+      shouldInspect: true
+    };
+  }
+
   const hasConfirmedState =
     Number.isFinite(
       previous?.priceKrw
@@ -1579,32 +1593,6 @@ export function findPreviousListing(
       )
     : [];
 
-  const confirmedVehicleMatch =
-    matches.find(
-      ([listingId, previous]) =>
-        listingId !==
-          String(listing.id) &&
-        Number.isFinite(
-          previous?.priceKrw
-        )
-    );
-
-  if (
-    exact &&
-    !Number.isFinite(
-      exact.priceKrw
-    ) &&
-    confirmedVehicleMatch
-  ) {
-    return {
-      previous:
-        confirmedVehicleMatch[1],
-      previousListingId:
-        confirmedVehicleMatch[0],
-      matchedBy: "vehicleNo"
-    };
-  }
-
   if (exact) {
     return {
       previous: exact,
@@ -1636,29 +1624,58 @@ export function findPreviousListing(
 
 function isBetterRepresentative(
   candidate,
-  current
+  current,
+  previousListings = {}
 ) {
-  if (
-    Boolean(
-      candidate.detailSucceeded
-    ) !==
-    Boolean(
-      current.detailSucceeded
-    )
-  ) {
-    return Boolean(
-      candidate.detailSucceeded
-    );
+  function priority(item) {
+    const record =
+      previousListings[item.listing.id];
+    const vehicleNo =
+      normalizeVehicleNo(item.listing.vehicleNo);
+
+    // A provisional representative without a confirmed vehicle identity
+    // must not displace the existing representative of a known vehicle.
+    if (
+      vehicleNo &&
+      normalizeVehicleNo(record?.vehicleNo) !== vehicleNo
+    ) {
+      return 0;
+    }
+
+    if (record?.isRepresentative === true) {
+      return 2;
+    }
+
+    if (
+      record &&
+      record.isRepresentative !== false
+    ) {
+      return 1;
+    }
+
+    return 0;
   }
 
-  return (
-    candidate.order <
-    current.order
-  );
+  const candidatePriority = priority(candidate);
+  const currentPriority = priority(current);
+
+  if (candidatePriority !== currentPriority) {
+    return candidatePriority > currentPriority;
+  }
+
+  if (
+    Boolean(candidate.detailSucceeded) !==
+    Boolean(current.detailSucceeded)
+  ) {
+    return Boolean(candidate.detailSucceeded);
+  }
+
+  return candidate.order < current.order;
 }
 
 export function selectRepresentativeCandidates(
-  candidates
+  candidates,
+  previousListings = {}
 ) {
   const groups = new Map();
 
@@ -1714,7 +1731,8 @@ export function selectRepresentativeCandidates(
         ) =>
           isBetterRepresentative(
             candidate,
-            current
+            current,
+            previousListings
           )
             ? candidate
             : current
@@ -2039,53 +2057,44 @@ export function reconcileListingDeletions({
       continue;
     }
 
-    let restoredListingId =
-      normalizedListingId;
+    // Preserve every listing's own price history when the vehicle returns.
+    const restoredListingId = isPresentByListingId
+      ? normalizedListingId
+      : representativeListingId;
 
-    if (
-      !isPresentByListingId &&
-      currentRepresentative
-    ) {
-      restoredListingId =
-        representativeListingId;
-
-      const stateRecord =
-        stateListings[
-          restoredListingId
-        ] ??
-        currentRepresentative
-          .stateRecord;
-
-      if (!stateRecord) {
+    if (!isPresentByListingId && !stateListings[restoredListingId]) {
+      if (!currentRepresentative?.stateRecord) {
         continue;
       }
-
-      applyRepresentativeState(
-        stateListings,
-        {
-          ...currentRepresentative,
-          stateRecord
-        }
-      );
+      applyRepresentativeState(stateListings, currentRepresentative);
     }
 
     const restored = {
-      ...stateListings[
-        restoredListingId
-      ],
-      lastSeenAt: now
+      ...stateListings[normalizedListingId]
     };
 
+    if (isPresentByListingId) {
+      restored.lastSeenAt = now;
+    }
+
     delete restored.deletedAt;
+    stateListings[normalizedListingId] = restored;
 
-    stateListings[
-      restoredListingId
-    ] =
-      restored;
+    if (stateListings[restoredListingId]) {
+      const current = {
+        ...stateListings[restoredListingId],
+        lastSeenAt: now
+      };
+      delete current.deletedAt;
+      stateListings[restoredListingId] = current;
+    }
 
-    result.restoredListingIds.push(
-      restoredListingId
-    );
+    if (
+      stateListings[restoredListingId] &&
+      !result.restoredListingIds.includes(restoredListingId)
+    ) {
+      result.restoredListingIds.push(restoredListingId);
+    }
   }
 
   if (deletionSuppressed) {
@@ -2246,112 +2255,60 @@ export function applyRepresentativeState(
   candidate
 ) {
   const currentListingId =
-    String(
-      candidate.listing.id
-    );
+    String(candidate.listing.id);
 
   const vehicleNo =
     normalizeVehicleNo(
-      candidate.listing
-        .vehicleNo
+      candidate.listing.vehicleNo
+    ) ??
+    normalizeVehicleNo(
+      candidate.stateRecord?.vehicleNo
     );
+
+  const isRepresentative =
+    candidate.isRepresentative !== false;
+
+  const previousRepresentatives =
+    vehicleNo && isRepresentative
+      ? Object.entries(listings)
+          .filter(([listingId, previous]) =>
+            listingId !== currentListingId &&
+            normalizeVehicleNo(previous?.vehicleNo) === vehicleNo &&
+            previous.isRepresentative !== false
+          )
+          .sort(([, left], [, right]) =>
+            String(right.lastSeenAt ?? "").localeCompare(
+              String(left.lastSeenAt ?? "")
+            )
+          )
+      : [];
+
+  const previousListingId =
+    candidate.stateRecord?.previousListingId ??
+    (!listings[currentListingId]
+      ? previousRepresentatives[0]?.[0]
+      : undefined);
+
+  for (const [listingId, previous] of previousRepresentatives) {
+    listings[listingId] = {
+      ...previous,
+      isRepresentative: false
+    };
+  }
 
   const stateRecord = {
     ...candidate.stateRecord,
     id: currentListingId,
-    vehicleNo
+    vehicleNo,
+    isRepresentative,
+    ...(previousListingId ? { previousListingId } : {})
   };
 
-  if (!vehicleNo) {
-    listings[
-      currentListingId
-    ] = stateRecord;
-
-    return {
-      stateRecord,
-      removedListingIds: []
-    };
-  }
-
-  const matchingPreviousEntries =
-    Object.entries(listings)
-      .filter(
-        (
-          [
-            listingId,
-            previous
-          ]
-        ) =>
-          listingId !==
-            currentListingId &&
-          normalizeVehicleNo(
-            previous?.vehicleNo
-          ) === vehicleNo
-      )
-      .sort(
-        (
-          [, left],
-          [, right]
-        ) =>
-          String(
-            right?.lastSeenAt ??
-              ""
-          ).localeCompare(
-            String(
-              left?.lastSeenAt ??
-                ""
-            )
-          )
-      );
-
-  const removedListingIds =
-    matchingPreviousEntries.map(
-      ([listingId]) =>
-        listingId
-    );
-
-  for (
-    const listingId of
-    removedListingIds
-  ) {
-    delete listings[listingId];
-  }
-
-  const recordedPreviousListingId =
-    candidate.stateRecord
-      ?.previousListingId
-      ? String(
-          candidate.stateRecord
-            .previousListingId
-        )
-      : null;
-
-  const previousListingId =
-    removedListingIds.includes(
-      recordedPreviousListingId
-    )
-      ? recordedPreviousListingId
-      : (
-          removedListingIds[0] ??
-          recordedPreviousListingId
-        );
-
-  if (
-    previousListingId &&
-    previousListingId !==
-      currentListingId
-  ) {
-    stateRecord.previousListingId =
-      previousListingId;
-  }
-
-  listings[
-    currentListingId
-  ] = stateRecord;
+  listings[currentListingId] = stateRecord;
 
   return {
     stateRecord,
-    removedListingIds
+    removedListingIds: []
   };
 }
 
@@ -2359,7 +2316,7 @@ export function formatDuplicateListingLog(
   representative,
   duplicate
 ) {
-  return `Duplicate listing suppressed: vehicle=${maskVehicleNo(
+  return `Duplicate vehicle listing grouped: vehicle=${maskVehicleNo(
     representative.listing
       .vehicleNo
   )}, representative=${
@@ -2677,9 +2634,12 @@ function createRelistedListingEvent({
   detailSucceeded
 }) {
   const previousPriceKrw =
-    Number.isFinite(
-      previous?.priceKrw
-    )
+    (
+      previous?.id == null ||
+      String(previous.id) ===
+        String(listing.id)
+    ) &&
+    Number.isFinite(previous?.priceKrw)
       ? previous.priceKrw
       : null;
 

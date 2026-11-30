@@ -1376,7 +1376,7 @@ test("재등록은 가격 비교로 분류하고 신규·가격변동 이벤트�
   );
 });
 
-test("새 listing ID라도 같은 차량번호의 삭제 상태는 재등록으로 승계한다", async () => {
+test("새 매물번호의 재등록은 이전 매물가격과 비교하지 않고 각 가격 이력을 보존한다", async () => {
   const deletedListingId = "41000000";
   const currentListingId = "42999999";
   const result = await runRelist({
@@ -1411,22 +1411,23 @@ test("새 listing ID라도 같은 차량번호의 삭제 상태는 재등록으�
   assert.equal(event.kind, "relisted");
   assert.equal(
     event.type,
-    "재등록(가격인하)"
+    "재등록(가격확인불가)"
   );
   assert.equal(
     event.previousPriceKrw,
-    34000000
+    null
   );
   assert.equal(
     event.currentPriceKrw,
     33000000
   );
-  assert.equal(
-    result.state.listings[
-      deletedListingId
-    ],
-    undefined
-  );
+  assert.equal(event.relistedPriceChange, "unknown");
+  const oldRecord = result.state.listings[deletedListingId];
+  assert.equal(oldRecord.priceKrw, 34000000);
+  assert.equal(oldRecord.deletedAt, undefined);
+  assert.equal(oldRecord.isRepresentative, false);
+  assert.equal(record.priceKrw, 33000000);
+  assert.equal(record.isRepresentative, true);
   assert.equal(
     record.deletedAt,
     undefined
@@ -1469,4 +1470,139 @@ test("send_current와 최초 기준점은 재등록 이벤트를 만들지 않�
     baseline.events,
     []
   );
+});
+
+// Synthetic fixtures: these prices and IDs are independent of the live site.
+const historyA = "90000101";
+const historyB = "90000102";
+
+function priceHistoryList(rows) {
+  const anchors = rows.map(row => `
+    <a href="https://fem.encar.com/cars/detail/${row.id}">
+      모델 3 롱 레인지 AWD 22/09식 90,000 km 전기 경기 ${row.list} 만원
+    </a>`).join("");
+  const data = {
+    cars: {
+      list: rows.map(row => ({
+        id: Number(row.id),
+        modelName: "모델 3",
+        gradeName: "롱 레인지",
+        gradeDetailName: "AWD"
+      }))
+    }
+  };
+  return `<html><body>${anchors}<script>
+    __PRELOADED_STATE__ = ${JSON.stringify(data)};
+  </script></body></html>`;
+}
+
+async function runPriceHistory(rows, profileState = { listings: {} }) {
+  return runRelist({
+    profileState,
+    listPageHtml: priceHistoryList(rows),
+    detailImpl: url => {
+      const row = rows.find(item => url.includes(`/cars/detail/${item.id}`));
+      assert.ok(row);
+      if (row.fail) throw new Error("synthetic detail failure");
+      const base = {
+        vehicleNo: "12가3456",
+        spec: { colorName: "흰색" },
+        advertisement: { price: row.price }
+      };
+      if (row.saleType) {
+        base.advertisementType = row.saleType;
+        base.leaseRentInfo = { monthlyFee: row.list };
+      }
+      return `<html><body><script>
+        __PRELOADED_STATE__ = ${JSON.stringify({ cars: { base } })};
+      </script></body></html>`;
+    }
+  });
+}
+
+test("기존 v2 단일 대표 상태를 초기화하지 않고 새 매물가격을 추가하며 대표를 유지한다", async () => {
+  const a = { id: historyA, list: 3600, price: 3600 };
+  const b = { id: historyB, list: 900, price: 900 };
+  const baseline = await runPriceHistory([a]);
+  const legacy = structuredClone(baseline.state);
+  delete legacy.listings[historyA].isRepresentative;
+  const previous = structuredClone(legacy.listings[historyA]);
+
+  const added = await runPriceHistory([b, a], legacy);
+  assert.deepEqual(added.events, []);
+  assert.equal(added.state.initializedAt, legacy.initializedAt);
+  assert.equal(added.state.listings[historyA].priceKrw, previous.priceKrw);
+  assert.equal(added.state.listings[historyA].firstSeenAt, previous.firstSeenAt);
+  assert.equal(added.state.listings[historyA].isRepresentative, true);
+  assert.equal(added.state.listings[historyB].priceKrw, 9000000);
+  assert.equal(added.state.listings[historyB].isRepresentative, false);
+  assert.deepEqual(legacy.listings[historyA], previous);
+
+  const changed = await runPriceHistory([{ ...b, list: 880, price: 880 }, a], added.state);
+  assert.equal(changed.events.length, 1);
+  assert.equal(changed.events[0].kind, "price_decrease");
+  assert.equal(changed.events[0].listing.id, historyB);
+  assert.equal(changed.events[0].previousPriceKrw, 9000000);
+  assert.equal(changed.events[0].newPriceKrw, 8800000);
+  assert.equal(changed.state.listings[historyA].isRepresentative, true);
+});
+
+test("비대표의 상세 실패는 마지막 확정 가격을 유지하고 복구 시 실제 인하만 한 번 알린다", async () => {
+  const a = { id: historyA, list: 3600, price: 3600 };
+  const b = { id: historyB, list: 900, price: 900 };
+  const baseline = await runPriceHistory([a, b]);
+  const changed = { ...b, list: 880, price: 880 };
+  const failure = await runPriceHistory([a, { ...changed, fail: true }], baseline.state);
+  assert.deepEqual(failure.events, []);
+  assert.equal(failure.state.listings[historyB].priceKrw, 9000000);
+  assert.equal(failure.state.listings[historyB].listPriceKrw, 9000000);
+  assert.ok(failure.state.listings[historyB].lastDetailFetchFailedAt);
+  const recovered = await runPriceHistory([a, changed], failure.state);
+  assert.equal(recovered.events.length, 1);
+  const event = recovered.events[0];
+  assert.equal(event.kind, "price_decrease");
+  assert.equal(event.listing.id, historyB);
+  assert.equal(event.previousPriceKrw, 9000000);
+  assert.equal(event.newPriceKrw, 8800000);
+  assert.equal(recovered.state.listings[historyB].lastDetailFetchFailedAt, undefined);
+  const repeated = await runPriceHistory([a, changed], recovered.state);
+  assert.deepEqual(repeated.events, []);
+});
+
+test("신규 매물번호의 상세 실패 후 동일 차량 확인은 신규나 가격변동으로 알리지 않는다", async () => {
+  const a = { id: historyA, list: 3600, price: 3600 };
+  const b = { id: historyB, list: 900, price: 900 };
+  const baseline = await runPriceHistory([a]);
+  const failure = await runPriceHistory([a, { ...b, fail: true }], baseline.state);
+  assert.deepEqual(failure.events, []);
+  assert.equal(failure.state.listings[historyB].priceKrw, undefined);
+  const recovered = await runPriceHistory([a, b], failure.state);
+  assert.deepEqual(recovered.events, []);
+  assert.equal(recovered.state.listings[historyB].priceKrw, 9000000);
+  assert.equal(recovered.state.listings[historyB].isRepresentative, false);
+  assert.equal(recovered.state.listings[historyA].priceKrw, 36000000);
+});
+
+test("리스·렌트의 월 납입금 변화와 매물가격 변화는 서로 구분한다", async (t) => {
+  for (const saleType of ["LEASE", "RENT"]) {
+    await t.test(saleType, async () => {
+      const a = { id: historyA, list: 3600, price: 3600 };
+      const b = { id: historyB, list: 70, price: 900, saleType };
+      const baseline = await runPriceHistory([a, b]);
+      const monthlyChanged = await runPriceHistory([a, { ...b, list: 68 }], baseline.state);
+      assert.deepEqual(monthlyChanged.events, []);
+      assert.equal(monthlyChanged.state.listings[historyB].priceKrw, 9000000);
+      assert.equal(monthlyChanged.state.listings[historyB].listPriceKrw, 680000);
+      assert.equal(monthlyChanged.state.listings[historyB].monthlyFeeKrw, 680000);
+      assert.equal(monthlyChanged.state.listings[historyB].saleType, saleType);
+      const actualChanged = await runPriceHistory([a, { ...b, list: 67, price: 880 }], monthlyChanged.state);
+      assert.equal(actualChanged.events.length, 1);
+      const event = actualChanged.events[0];
+      assert.equal(event.kind, "price_decrease");
+      assert.equal(event.listing.id, historyB);
+      assert.equal(event.previousPriceKrw, 9000000);
+      assert.equal(event.newPriceKrw, 8800000);
+      assert.equal(event.listing.monthlyFeeKrw, 670000);
+    });
+  }
 });
