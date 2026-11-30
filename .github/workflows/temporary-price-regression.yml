@@ -1,0 +1,25 @@
+
+name: Temporary Price Regression Test
+
+on:
+  push:
+    branches:
+      - review/2026-11-30-listing-price-history
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run regression tests
+        run: node --test test/listing-price-history.test.mjs
