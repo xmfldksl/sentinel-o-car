@@ -297,73 +297,41 @@ test("다른 매물 ID라도 차량번호가 같으면 기존 상태로 연결�
   );
 });
 
-test("새 ID의 미확정 상세 실패 기록보다 같은 차량번호의 확정 상태를 우선한다", () => {
-  const previous = previousState();
+test("새 매물번호의 미확정 기록은 다른 매물번호의 확정 가격으로 대체하지 않는다", () => {
+  const previous = previousState({ priceKrw: 39000000 });
   const current = listing({
     id: "43000000",
-    url: "https://fem.encar.com/cars/detail/43000000"
+    url: "https://fem.encar.com/cars/detail/43000000",
+    priceKrw: 38500000
   });
-  const failed =
-    recordDetailFailure(
-      undefined,
-      {
-        ...current,
-        vehicleNo: null
-      },
-      "2026-07-19T00:00:00.000Z",
-      "timeout",
-      true
-    );
-
-  const match = findPreviousListing(
-    {
-      [previous.id]: previous,
-      [current.id]: failed
-    },
-    current
-  );
-
-  const inspection =
-    getListingInspection(
-      match.previous,
-      current
-    );
-
-  const record = recordDetailSuccess(
-    match.previous,
-    current,
-    current,
-    now,
+  const failed = recordDetailFailure(
+    undefined,
+    { ...current, vehicleNo: null },
+    "2026-07-19T00:00:00.000Z",
+    "timeout",
     true
   );
 
-  assert.equal(
-    match.matchedBy,
-    "vehicleNo"
-  );
-  assert.equal(
-    match.previousListingId,
-    previous.id
-  );
-  assert.equal(
-    inspection.isNew,
-    false
-  );
-  assert.equal(
-    eventFor(
-      match.previous,
-      current
-    ),
-    null
-  );
-  assert.equal(
-    record.firstSeenAt,
-    firstSeenAt
-  );
-  assert.equal(
-    record.previousListingId,
-    previous.id
-  );
+  const match = findPreviousListing({
+    [previous.id]: previous,
+    [current.id]: failed
+  }, current);
+  const inspection = getListingInspection(match.previous, current);
+  const record = recordDetailSuccess(match.previous, current, current, now, true);
+
+  assert.equal(match.matchedBy, "listingId");
+  assert.equal(match.previousListingId, current.id);
+  assert.equal(match.previous, failed);
+  assert.equal(inspection.isNew, true);
+  assert.equal(inspection.shouldInspect, true);
+  assert.equal(inspection.priceDropped, false);
+  assert.equal(inspection.priceIncreased, false);
+  // Candidate-level new is suppressed by processProfile for an already known vehicle.
+  assert.equal(eventFor(match.previous, current).kind, "new");
+  assert.equal(record.firstSeenAt, "2026-07-19T00:00:00.000Z");
+  assert.equal(record.previousListingId, undefined);
+  assert.equal(record.priceKrw, current.priceKrw);
+  assert.equal(previous.priceKrw, 39000000);
 });
 
 test("같은 차량번호 재등록의 가격이 같으면 알림을 만들지 않는다", () => {
@@ -379,83 +347,40 @@ test("같은 차량번호 재등록의 가격이 같으면 알림을 만들지 �
   );
 });
 
-test("같은 차량번호 재등록의 가격이 낮아지면 기존 가격과 비교해 인하 알림을 만든다", () => {
-  const previous = previousState({
-    priceKrw: 39000000
-  });
-
+test("같은 차량의 다른 매물번호가 더 저렴해도 가격 인하 알림을 만들지 않는다", () => {
+  const previous = previousState({ priceKrw: 39000000 });
   const current = listing({
     id: "43000000",
     url: "https://fem.encar.com/cars/detail/43000000",
     priceKrw: 38500000
   });
-
-  const event = eventFor(
-    previous,
-    current
-  );
-
-  const record = recordDetailSuccess(
-    previous,
-    current,
-    current,
-    now,
-    true
-  );
-
-  assert.match(
-    event.type,
-    /^가격 인하/
-  );
-
-  assert.equal(
-    record.id,
-    "43000000"
-  );
-
-  assert.equal(
-    record.url,
-    current.url
-  );
-
-  assert.equal(
-    record.previousListingId,
-    "42023180"
-  );
-
-  assert.equal(
-    record.firstSeenAt,
-    firstSeenAt
-  );
+  assert.equal(eventFor(previous, current), null);
+  const record = recordDetailSuccess(previous, current, current, now, true);
+  assert.equal(record.id, current.id);
+  assert.equal(record.url, current.url);
+  assert.equal(record.previousListingId, previous.id);
+  assert.equal(record.firstSeenAt, firstSeenAt);
+  assert.equal(record.priceKrw, current.priceKrw);
+  assert.equal(previous.priceKrw, 39000000);
+  // The same listing ID must still emit a real decrease.
+  const sameId = { ...current, id: previous.id, url: previous.url };
+  const event = eventFor(previous, sameId);
+  assert.equal(event.kind, "price_decrease");
+  assert.equal(event.previousPriceKrw, 39000000);
+  assert.equal(event.newPriceKrw, 38500000);
 });
 
-test("같은 차량번호 재등록의 가격이 높아지면 설정에 따라 인상 알림을 만든다", () => {
-  const previous = previousState({
-    priceKrw: 38000000
-  });
-
-  const current = listing({
-    id: "43000000",
-    priceKrw: 38500000
-  });
-
-  assert.match(
-    eventFor(
-      previous,
-      current,
-      true
-    ).type,
-    /^가격 인상/
-  );
-
-  assert.equal(
-    eventFor(
-      previous,
-      current,
-      false
-    ),
-    null
-  );
+test("같은 차량의 다른 매물번호는 인상을 알리지 않고 같은 매물번호는 설정에 따른다", () => {
+  const previous = previousState({ priceKrw: 38000000 });
+  const current = listing({ id: "43000000", priceKrw: 38500000 });
+  assert.equal(eventFor(previous, current, true), null);
+  assert.equal(eventFor(previous, current, false), null);
+  const sameId = { ...current, id: previous.id, url: previous.url };
+  const event = eventFor(previous, sameId, true);
+  assert.equal(event.kind, "price_increase");
+  assert.equal(event.previousPriceKrw, 38000000);
+  assert.equal(event.newPriceKrw, 38500000);
+  assert.equal(eventFor(previous, sameId, false), null);
 });
 
 test("같은 실행의 동일 차량은 상세 성공과 검색 순서로 대표 한 건만 남긴다", () => {
@@ -612,149 +537,68 @@ test("중복 로그에는 차량번호 전체를 노출하지 않는다", () => 
   );
 });
 
-test("다른 매물 ID로 재등록된 동일 차량은 이전 키를 삭제하고 현재 키만 저장한다", () => {
-  const listings = {
-    "42023180": previousState()
-  };
-
-  const current = listing({
-    id: "43000000"
+test("같은 차량의 다른 매물번호가 대표가 되어도 이전 가격 이력을 유지한다", () => {
+  const previous = previousState();
+  const listings = { [previous.id]: previous };
+  const current = listing({ id: "43000000", priceKrw: 32000000 });
+  const result = applyRepresentativeState(listings, {
+    listing: current,
+    stateRecord: previousState({ ...current, previousListingId: previous.id })
   });
-
-  applyRepresentativeState(
-    listings,
-    {
-      listing: current,
-      stateRecord: previousState({
-        ...current,
-        previousListingId: "42023180"
-      })
-    }
-  );
-
-  assert.deepEqual(
-    Object.keys(listings),
-    ["43000000"]
-  );
-
-  assert.equal(
-    listings["42023180"],
-    undefined
-  );
+  assert.deepEqual(Object.keys(listings).sort(), [previous.id, current.id]);
+  assert.deepEqual(result.removedListingIds, []);
+  assert.deepEqual(listings[previous.id], { ...previous, isRepresentative: false });
+  assert.equal(listings[current.id].priceKrw, 32000000);
+  assert.equal(listings[current.id].isRepresentative, true);
+  assert.equal(listings[current.id].previousListingId, previous.id);
 });
 
-test("삭제된 이전 매물 ID를 current record의 previousListingId로 보존한다", () => {
-  const listings = {
-    "42023180": previousState()
-  };
-
-  const current = listing({
-    id: "43000000"
+test("이전 대표 매물번호는 previousListingId와 독립 가격 이력으로 함께 보존한다", () => {
+  const previous = previousState();
+  const listings = { [previous.id]: previous };
+  const current = listing({ id: "43000000", priceKrw: 32000000 });
+  const result = applyRepresentativeState(listings, {
+    listing: current,
+    stateRecord: previousState(current)
   });
-
-  const result =
-    applyRepresentativeState(
-      listings,
-      {
-        listing: current,
-        stateRecord:
-          previousState(current)
-      }
-    );
-
-  assert.deepEqual(
-    result.removedListingIds,
-    ["42023180"]
-  );
-
-  assert.equal(
-    result.stateRecord
-      .previousListingId,
-    "42023180"
-  );
-
-  assert.equal(
-    listings["43000000"]
-      .previousListingId,
-    "42023180"
-  );
+  assert.deepEqual(result.removedListingIds, []);
+  assert.equal(result.stateRecord.previousListingId, previous.id);
+  assert.equal(listings[current.id].previousListingId, previous.id);
+  assert.deepEqual(listings[previous.id], { ...previous, isRepresentative: false });
+  assert.equal(listings[current.id].priceKrw, 32000000);
+  assert.equal(listings[current.id].isRepresentative, true);
 });
 
-test("동일 차량번호의 과거 상태가 여러 개여도 현재 대표 한 건만 남긴다", () => {
-  const listings = {
-    "41000000": previousState({
-      id: "41000000",
-      lastSeenAt:
-        "2026-07-18T00:00:00.000Z"
-    }),
-    "42023180": previousState({
-      lastSeenAt:
-        "2026-07-19T00:00:00.000Z"
-    })
-  };
-
-  const current = listing({
-    id: "43000000"
+test("동일 차량의 과거 매물가격을 모두 보존하면서 대표는 한 건만 지정한다", () => {
+  const first = previousState({
+    id: "41000000", priceKrw: 40000000,
+    lastSeenAt: "2026-07-18T00:00:00.000Z"
   });
-
-  applyRepresentativeState(
-    listings,
-    {
-      listing: current,
-      stateRecord:
-        previousState(current)
-    }
-  );
-
-  assert.deepEqual(
-    Object.keys(listings),
-    ["43000000"]
-  );
-
-  assert.equal(
-    listings["43000000"]
-      .previousListingId,
-    "42023180"
-  );
+  const second = previousState({
+    priceKrw: 39000000,
+    lastSeenAt: "2026-07-19T00:00:00.000Z"
+  });
+  const listings = { [first.id]: first, [second.id]: second };
+  const current = listing({ id: "43000000", priceKrw: 32000000 });
+  applyRepresentativeState(listings, { listing: current, stateRecord: previousState(current) });
+  assert.deepEqual(Object.keys(listings).sort(), [first.id, second.id, current.id]);
+  assert.deepEqual(listings[first.id], { ...first, isRepresentative: false });
+  assert.deepEqual(listings[second.id], { ...second, isRepresentative: false });
+  assert.equal(listings[current.id].priceKrw, 32000000);
+  assert.equal(listings[current.id].previousListingId, second.id);
+  assert.deepEqual(Object.values(listings).filter(r => r.isRepresentative).map(r => r.id), [current.id]);
 });
 
-test("대표와 다른 차량번호의 상태는 유지한다", () => {
-  const other = previousState({
-    id: "44000000",
-    vehicleNo: "34나5678"
-  });
-
-  const listings = {
-    "42023180": previousState(),
-    "44000000": other
-  };
-
-  const current = listing({
-    id: "43000000"
-  });
-
-  applyRepresentativeState(
-    listings,
-    {
-      listing: current,
-      stateRecord:
-        previousState(current)
-    }
-  );
-
-  assert.equal(
-    listings["42023180"],
-    undefined
-  );
-
-  assert.equal(
-    listings["44000000"],
-    other
-  );
-
-  assert.ok(
-    listings["43000000"]
-  );
+test("대표가 바뀌어도 같은 차량의 가격 이력과 다른 차량의 상태를 유지한다", () => {
+  const previous = previousState();
+  const other = previousState({ id: "44000000", vehicleNo: "34나5678" });
+  const listings = { [previous.id]: previous, [other.id]: other };
+  const current = listing({ id: "43000000", priceKrw: 32000000 });
+  applyRepresentativeState(listings, { listing: current, stateRecord: previousState(current) });
+  assert.deepEqual(listings[previous.id], { ...previous, isRepresentative: false });
+  assert.equal(listings[other.id], other);
+  assert.equal(listings[current.id].priceKrw, 32000000);
+  assert.equal(listings[current.id].isRepresentative, true);
 });
 
 test("vehicleNo가 null인 서로 다른 매물 ID는 모두 유지한다", () => {
@@ -792,48 +636,24 @@ test("vehicleNo가 null인 서로 다른 매물 ID는 모두 유지한다", () =
   );
 });
 
-test("같은 실행의 중복 후보는 선택된 대표만 상태에 저장한다", () => {
-  const first = listing({
-    id: "1"
-  });
-
-  const representative = listing({
-    id: "2"
-  });
-
-  const selected =
-    selectRepresentativeCandidates([
-      {
-        listing: first,
-        stateRecord: first,
-        detailSucceeded: false
-      },
-      {
-        listing: representative,
-        stateRecord: representative,
-        detailSucceeded: true
-      }
-    ]);
-
+test("같은 실행의 중복 후보는 모두 저장하고 선택된 대표만 표시한다", () => {
+  const first = listing({ id: "1", priceKrw: 39000000 });
+  const representative = listing({ id: "2", priceKrw: 32000000 });
+  const selected = selectRepresentativeCandidates([
+    { listing: first, stateRecord: first, detailSucceeded: false },
+    { listing: representative, stateRecord: representative, detailSucceeded: true }
+  ]);
   const listings = {};
-
-  for (
-    const candidate of
-    selected.representatives
-  ) {
-    applyRepresentativeState(
-      listings,
-      candidate
-    );
+  for (const { duplicate } of selected.duplicates) {
+    applyRepresentativeState(listings, { ...duplicate, isRepresentative: false });
   }
-
-  assert.deepEqual(
-    Object.keys(listings),
-    ["2"]
-  );
-
-  assert.equal(
-    listings["1"],
-    undefined
-  );
+  for (const candidate of selected.representatives) {
+    applyRepresentativeState(listings, { ...candidate, isRepresentative: true });
+  }
+  assert.deepEqual(Object.keys(listings).sort(), ["1", "2"]);
+  assert.equal(listings["1"].priceKrw, 39000000);
+  assert.equal(listings["1"].isRepresentative, false);
+  assert.equal(listings["2"].priceKrw, 32000000);
+  assert.equal(listings["2"].isRepresentative, true);
+  assert.equal(listings["2"].previousListingId, undefined);
 });
