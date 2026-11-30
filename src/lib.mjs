@@ -2046,8 +2046,20 @@ export function reconcileListingDeletions({
       continue;
     }
 
+    // Preserve every listing's own price history when the vehicle returns.
+    const restoredListingId = isPresentByListingId
+      ? normalizedListingId
+      : representativeListingId;
+
+    if (!isPresentByListingId && !stateListings[restoredListingId]) {
+      if (!currentRepresentative?.stateRecord) {
+        continue;
+      }
+      applyRepresentativeState(stateListings, currentRepresentative);
+    }
+
     const restored = {
-      ...record
+      ...stateListings[normalizedListingId]
     };
 
     if (isPresentByListingId) {
@@ -2055,13 +2067,23 @@ export function reconcileListingDeletions({
     }
 
     delete restored.deletedAt;
+    stateListings[normalizedListingId] = restored;
 
-    stateListings[normalizedListingId] =
-      restored;
+    if (stateListings[restoredListingId]) {
+      const current = {
+        ...stateListings[restoredListingId],
+        lastSeenAt: now
+      };
+      delete current.deletedAt;
+      stateListings[restoredListingId] = current;
+    }
 
-    result.restoredListingIds.push(
-      normalizedListingId
-    );
+    if (
+      stateListings[restoredListingId] &&
+      !result.restoredListingIds.includes(restoredListingId)
+    ) {
+      result.restoredListingIds.push(restoredListingId);
+    }
   }
 
   if (deletionSuppressed) {
@@ -2235,29 +2257,40 @@ export function applyRepresentativeState(
   const isRepresentative =
     candidate.isRepresentative !== false;
 
-  if (vehicleNo && isRepresentative) {
-    for (const [listingId, previous] of
-      Object.entries(listings)) {
-      if (
-        listingId !== currentListingId &&
-        normalizeVehicleNo(
-          previous?.vehicleNo
-        ) === vehicleNo &&
-        previous.isRepresentative !== false
-      ) {
-        listings[listingId] = {
-          ...previous,
-          isRepresentative: false
-        };
-      }
-    }
+  const previousRepresentatives =
+    vehicleNo && isRepresentative
+      ? Object.entries(listings)
+          .filter(([listingId, previous]) =>
+            listingId !== currentListingId &&
+            normalizeVehicleNo(previous?.vehicleNo) === vehicleNo &&
+            previous.isRepresentative !== false
+          )
+          .sort(([, left], [, right]) =>
+            String(right.lastSeenAt ?? "").localeCompare(
+              String(left.lastSeenAt ?? "")
+            )
+          )
+      : [];
+
+  const previousListingId =
+    candidate.stateRecord?.previousListingId ??
+    (!listings[currentListingId]
+      ? previousRepresentatives[0]?.[0]
+      : undefined);
+
+  for (const [listingId, previous] of previousRepresentatives) {
+    listings[listingId] = {
+      ...previous,
+      isRepresentative: false
+    };
   }
 
   const stateRecord = {
     ...candidate.stateRecord,
     id: currentListingId,
     vehicleNo,
-    isRepresentative
+    isRepresentative,
+    ...(previousListingId ? { previousListingId } : {})
   };
 
   listings[currentListingId] = stateRecord;
@@ -2272,7 +2305,7 @@ export function formatDuplicateListingLog(
   representative,
   duplicate
 ) {
-  return `Duplicate listing suppressed: vehicle=${maskVehicleNo(
+  return `Duplicate vehicle listing grouped: vehicle=${maskVehicleNo(
     representative.listing
       .vehicleNo
   )}, representative=${
