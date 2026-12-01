@@ -1,33 +1,34 @@
 # CONTEXT
 
-최종 갱신: 2026-11-30 / 작성자: codex
+최종 갱신: 2026-12-01 / 작성자: codex
 (덮어쓰는 유일한 파일. 50줄 이내 유지.)
 
 ## 현재 목표
-- 매물번호별 가격변동 개선 코드 운영 맥 반영·로컬 검증 완료, 실제 정기 실행 검증 대기
+- 매물번호별 가격변동 개선 운영 반영·최종 검증 완료
 
 ## 최근 결정
-- 차량번호는 동일 차량 식별에 사용
-- 가격변동은 동일 매물번호의 마지막 확정 가격과 비교
+- 차량번호는 동일 차량 식별에 사용; 가격변동은 동일 매물번호의 마지막 확정 가격과 비교
 - 대표 변경과 무관하게 각 매물글의 가격 이력 보존
 - 렌트·리스 매물글 추적 유지
 - GitHub Actions는 운영에 사용하지 않음
 
 ## 진행 결과
-- PR #2 병합 확인, 운영 main을 0f48c76 → 02ec8d5로 fast-forward (2026-11-30 21:59:25 KST)
-- 운영 맥 Node.js v25.9.0 / npm 11.12.1, npm test 256 pass / 0 fail / 0 skipped
-- 신규 회귀 5개와 기존 v2 호환성·비대표 가격변동·차량 단위 삭제·재등록 검증 포함
-- git diff --check 통과
-- 외부 상태 schemaVersion 2 유지: Tesla 215건·시에나 72건 및 초기화 정보 보존, 미사용 슬롯 0건
-- 상태 백업 완료(폴더 0700·파일 0600), 테스트 후 상태 내용·수정 시각 불변
-- config.json·.env.local·실행기·설치 plist 불변; 이번 작업은 AI 문서 3개만 작성·갱신
-- 22:02 KST 기준 새 코드 정기 실행 전. 직전 21:47 실행은 이전 코드로 정상 완료
+- PR #2 코드 02ec8d5 운영 반영: 2026-11-30 21:59:25 KST
+- 사용자 확인: 2026-12-01 13:18 KST까지 정상 동작
+- 로그 검증: 11월 30일 22:17~12월 1일 21:17 정기 실행 47회 정상 완료·종료 코드 0
+- 사용자 확인 시점까지 31회·이후 16회; 매회 테스트 256 pass / fail·skip·cancel 0
+- 앱 알림 총 9건, 첫 실행 0건; 실행 누락·수집 실패·부분 수집 경고 없음
+- 이번 로컬 npm test도 256 pass / fail·skip·cancel 0, git diff --check 통과
+- Node.js v25.9.0 / npm 11.12.1, schemaVersion 2와 기존 초기화 정보 유지
+- Tesla 215 → 256건: 기존 ID·firstSeenAt 전부 보존, 추가 41·제거 0; 시에나 72건·빈 슬롯 불변
+- 복수 ID 차량 38그룹의 대표·비대표 기록 보존; 반복 관측 중 대표 매핑 변경 없음
+- 오알림 재발 징후 없음. 로그는 알림별 본문·종류를 남기지 않아 전수 정확성 확정은 제한됨
+- 운영 설정 불변, 검증 전후 상태 내용·수정 시각 불변; 임시 검증 파일 정리·백업 유지
 
 ## 운영 제약
 - Mac launchd 단독 운영, 매시 17분·47분, RunAtLoad=false
-- 운영 상태 초기화 및 임의 변경 금지
+- 운영 상태 초기화·임의 변경 금지, launchd 설정 및 기존 운영 환경 유지
 - 수동 수집·Telegram 테스트·kickstart·대기 루프 금지, 자연 발생 정기 실행만 확인
-- launchd 설정 및 기존 운영 환경 유지
 - 비밀값과 인증 URL 기록 금지
 
 ## 운영 경로
@@ -36,15 +37,14 @@
 - 로그: ~/Library/Logs/sentinel-o-car/YYYY-MM-DD.log
 - label: com.xmfldksl.sentinel-o-car
 
-## 다음 할 일
-- 다음 자연 발생 정기 실행(22:17 KST 예정)의 테스트·수집·앱 완료·종료 코드 확인
-- 매물번호별 이력 저장·기존 상태 보존·대표 변경 오알림 여부 확인
-- Telegram 실제 수신은 사용자 확인 대기
+## 남은 제한사항
+- 상태 비교는 12월 1일 21:17 저장본 기준; 13:18 이후 사용자 수신 확인으로 해석하지 않음
+- 중간 상태·메시지 본문이 없어 개별 알림 전수 대조와 오알림 0건의 독립 확정은 불가
+- 목록 변화 없이 상세 가격만 바뀌는 경우 즉시 감지 보장 없음
 - 기존 Secrets·Variables 및 자기호스팅 러너 정리는 별도 결정 대기
 - plist 템플릿의 기존 주석은 유지
 
 ## 최신 문서
+- ai/notes/2026-12-01-codex-report-listing-price-verification.md
 - ai/notes/2026-11-30-codex-report-listing-price-deployment.md
-- ai/notes/2026-11-30-gpt-handoff-listing-price-deployment.md
 - ai/notes/2026-11-30-gpt-report-listing-price-history.md
-- ai/notes/2026-10-29-claudecode-report-actions-reference-cleanup.md
