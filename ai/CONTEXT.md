@@ -4,7 +4,7 @@
 (덮어쓰는 유일한 파일. 50줄 이내 유지.)
 
 ## 현재 목표
-- 동일 차량 가격변동 중복 알림 통합 구현·로컬 검증 완료, 리뷰 및 사용자 확인 대기
+- 동일 차량 가격변동 중복 알림 통합의 Medium 리뷰 보완 완료, 재검토 및 사용자 확인 대기
 - 작업 branch: review/2026-12-02-duplicate-price-notifications
 - Draft PR #3: https://github.com/xmfldksl/sentinel-o-car/pull/3
 
@@ -14,13 +14,14 @@
 - 동일성 미확인 시 분리, 모든 링크·stateTargets 보존, 알림당 동일 전송 ID·시각 기록
 - 4096자 초과 그룹은 링크 누락 없이 분리; 다른 회차 이벤트는 통합하지 않음
 - 신규·삭제·재등록·send_current, 기존 프로필 병합 및 차량 대표 선정 유지
+- 프로필 그룹의 모든 원본 조건을 확인; 충돌·미확인 시 대표 교체와 무관하게 차량 추가 병합 제외
 
 ## 진행 결과
 - 운영 main 기준: 80ee805428fd2310aa7f2c62ef0cb203077bb818, 작업 중 clean 유지
-- 원격 작업 branch 045b821에서 격리 사본 생성·pull; 운영 .env.local 미사용
-- 코드 commit: 74c73d7, 임시 workflow 삭제 commit: 6d5af85, 작업 branch push 완료
-- 수정 전 회귀 13개: 10 pass / 3 fail 재현; 기존 관련 18개 모두 통과
-- 추가 회귀 14개 포함 관련 32 pass, 전체 npm test 283 pass / fail·skip·cancel 0
+- 기존 격리 사본의 0d1f680에서 pull 후 보완; 운영 .env.local 미사용
+- 보완 코드 commit: 441c04b, 기존 작업 branch push 완료, PR #3 유지
+- 추가 회귀 10개 중 수정 전 9 fail 재현; 수정 후 관련 63개 모두 통과
+- 기존 283개 유지 + 추가 10개, 전체 npm test 293 pass / fail·skip·cancel 0
 - Node.js v25.9.0 / npm 11.12.1, diff 검사 통과, 버전 1.1.0 유지
 - README 영문·한글 갱신, 기존 회귀 유지, 임시 workflow 삭제
 - 운영 main 병합·배포, 실제 수집·Telegram 전송은 미수행
@@ -40,7 +41,8 @@
 - 직전 운영 검증: 12월 1일 보고서 참조; 이번 작업의 운영 검증으로 간주하지 않음
 
 ## 최신 문서
+- ai/notes/2026-12-02-codex-report-duplicate-price-notifications-review-fix.md
+- ai/notes/2026-12-02-gpt-review-duplicate-price-notifications.md
 - ai/notes/2026-12-02-codex-report-duplicate-price-notifications.md
 - ai/notes/2026-12-02-codex-review-request-duplicate-price-notifications.md
-- ai/notes/2026-12-02-gpt-handoff-duplicate-price-notifications.md
 - ai/notes/2026-12-01-codex-report-listing-price-verification.md
