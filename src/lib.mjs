@@ -2920,6 +2920,7 @@ export function formatTelegramMessage(
     profileNames =
       listing?.profileNames ?? [],
     showTeslaOption = false,
+    priceChangeListings = [],
     relistedPriceChange = null,
     previousPriceKrw = null,
     currentPriceKrw = null
@@ -3099,12 +3100,16 @@ export function formatTelegramMessage(
     );
   }
 
-  const url =
-    formatListingUrl(listing);
+  const urls = [...new Set(
+    [listing, ...priceChangeListings]
+      .map(formatListingUrl)
+      .filter(Boolean)
+  )];
 
-  if (url) {
-    lines.push(url);
+  if (urls.length > 1) {
+    lines.push(`동일 가격변동 매물글 ${urls.length}건`);
   }
+  lines.push(...urls);
 
   return lines.join("\n");
 }

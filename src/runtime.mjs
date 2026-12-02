@@ -1,5 +1,7 @@
 import {
   createTelegramMessageRequest,
+  formatTelegramMessage,
+  normalizeVehicleNo,
   sleep
 } from "./lib.mjs";
 import {
@@ -1434,6 +1436,95 @@ function normalizeEventEnvelope(
   return normalized;
 }
 
+function getVehiclePriceMergeSignature(event) {
+  if (!isPriceEvent(event.kind) || !event.listingId) {
+    return null;
+  }
+
+  const listing = event.listing;
+  const vehicleNo = normalizeVehicleNo(listing?.vehicleNo);
+  const saleType = listing?.saleType;
+  const monthlyFeeKrw = listing?.monthlyFeeKrw ?? null;
+  const conditionSignature = getConditionMergeSignature(event);
+
+  if (
+    !vehicleNo ||
+    !["NORMAL", "LEASE", "RENT"].includes(saleType) ||
+    !Number.isSafeInteger(event.previousPriceKrw) ||
+    event.previousPriceKrw < 0 ||
+    !Number.isSafeInteger(event.newPriceKrw) ||
+    event.newPriceKrw < 0 ||
+    listing.priceKrw !== event.newPriceKrw ||
+    !conditionSignature ||
+    typeof listing.conditionStatus !== "string" ||
+    !listing.conditionStatus.trim() ||
+    (monthlyFeeKrw !== null &&
+      (!Number.isSafeInteger(monthlyFeeKrw) || monthlyFeeKrw < 0)) ||
+    (saleType !== "NORMAL" && monthlyFeeKrw === null)
+  ) {
+    return null;
+  }
+
+  return JSON.stringify([
+    vehicleNo,
+    event.kind,
+    event.previousPriceKrw,
+    event.newPriceKrw,
+    saleType,
+    monthlyFeeKrw,
+    conditionSignature,
+    Boolean(listing.detailFailed)
+  ]);
+}
+
+function mergeVehiclePriceEvents(profileGroups, vehiclePriceSignatures, warn) {
+  // One invocation contains only the current collection run. Never cache
+  // vehicle signatures across runs or use them to compare listing prices.
+  const result = [];
+  const groups = new Map();
+  let warnedLength = false;
+
+  for (const [profileKey, event] of profileGroups) {
+    const key = vehiclePriceSignatures.get(profileKey);
+    const index = key === null ? undefined : groups.get(key);
+
+    if (index !== undefined) {
+      const existing = result[index];
+      const representative = isBetterEventRepresentative(event, existing)
+        ? event
+        : existing;
+      const merged = {
+        ...representative,
+        profileNames: mergeUniqueStrings(existing.profileNames, event.profileNames),
+        stateTargets: mergeStateTargets(existing.stateTargets, event.stateTargets),
+        priceChangeListings: [
+          ...(existing.priceChangeListings ?? [existing.listing]),
+          event.listing
+        ]
+      };
+
+      // Use the actual formatter, including all profile names and links, so
+      // oversized groups are split without dropping links or state targets.
+      if (formatTelegramMessage(merged.type, merged.listing, merged).length <= 4096) {
+        result[index] = merged;
+        continue;
+      }
+
+      if (!warnedLength) {
+        warn("동일 가격변동 알림이 4096자를 초과하여 여러 알림으로 나눕니다.");
+        warnedLength = true;
+      }
+    }
+
+    if (key !== null) {
+      groups.set(key, result.length);
+    }
+    result.push(event);
+  }
+
+  return result;
+}
+
 export function mergeProfileEvents(
   events,
   { warn = () => {} } = {}
@@ -1451,6 +1542,7 @@ export function mergeProfileEvents(
   }
 
   const groups = new Map();
+  const vehiclePriceSignatures = new Map();
   const priceSignaturesByBaseKey =
     new Map();
   const warnedPriceConflicts =
@@ -1542,10 +1634,18 @@ export function mergeProfileEvents(
       listingId
     );
     const existing = groups.get(key);
+    const vehiclePriceSignature = getVehiclePriceMergeSignature(event);
 
     if (!existing) {
       groups.set(key, event);
+      vehiclePriceSignatures.set(key, vehiclePriceSignature);
       continue;
+    }
+
+    // Check every original contributor before representative selection can
+    // hide conflicts. Once null, this group stays ineligible for vehicle merging.
+    if (vehiclePriceSignatures.get(key) !== vehiclePriceSignature) {
+      vehiclePriceSignatures.set(key, null);
     }
 
     const existingPrice =
@@ -1645,7 +1745,7 @@ export function mergeProfileEvents(
     groups.set(key, merged);
   }
 
-  return [...groups.values()];
+  return mergeVehiclePriceEvents(groups, vehiclePriceSignatures, warn);
 }
 
 const RETRYABLE_TELEGRAM_CONNECT_CODES = new Set([
