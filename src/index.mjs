@@ -1004,6 +1004,8 @@ async function main({
           event.profileNames,
         showTeslaOption:
           event.showTeslaOption,
+        priceChangeListings:
+          event.priceChangeListings,
         relistedPriceChange:
           event.relistedPriceChange,
         previousPriceKrw:
@@ -1015,6 +1017,7 @@ async function main({
     const message = await telegram.send(text);
 
     if (runMode !== "send_current") {
+      const sentAt = nowIso();
       for (
         const target of
         event.stateTargets
@@ -1034,7 +1037,7 @@ async function main({
           ] = recordTelegramDelivery(
             stateRecord,
             message,
-            nowIso()
+            sentAt
           );
         }
       }

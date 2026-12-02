@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { main, processProfile } from "../src/index.mjs";
 import { mergeProfileEvents } from "../src/runtime.mjs";
+import { formatTelegramMessage } from "../src/lib.mjs";
 
 const A = "90000001";
 const B = "90000002";
@@ -288,7 +289,8 @@ async function run(
     profiles: {
       [profile.id]: { listings: {} }
     }
-  }
+  },
+  { profiles = [profile], nowIso } = {}
 ) {
   const sent = [];
   let savedState;
@@ -299,6 +301,7 @@ async function run(
   };
 
   const result = await main({
+    nowIso,
     environment: {
       RUN_MODE: "normal"
     },
@@ -307,7 +310,7 @@ async function run(
       notifyPriceIncrease: true,
       maxPages: 1,
       requestDelayMs: 0,
-      profiles: [profile]
+      profiles
     },
     rawState,
     logger,
@@ -316,6 +319,7 @@ async function run(
     },
     createTelegramSenderImpl: () => ({
       async send(text) {
+        assert.ok(text.length <= 4096);
         sent.push(text);
 
         return {
@@ -414,4 +418,217 @@ test("서로 다른 회차의 동일 가격변동은 각각 전송한다", async
   assert.equal(second.sent.length, 1);
   assert.ok(second.sent[0].includes(detailUrl(B)));
   assert.ok(!second.sent[0].includes(detailUrl(A)));
+});
+
+test("공백과 하이픈을 정규화한 차량번호로 가격변동을 병합한다", () => {
+  const events = mergeProfileEvents([
+    priceEvent(A),
+    priceEvent(B, { listing: { vehicleNo: " 12 가-3456 " } })
+  ]);
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].priceChangeListings.map(({ id }) => id), [A, B]);
+});
+
+test("판매방식이 없거나 미확인인 매물은 서로 병합하지 않는다", () => {
+  for (const saleType of [undefined, null, "", "UNKNOWN"]) {
+    const events = mergeProfileEvents([
+      priceEvent(A, { listing: { saleType } }),
+      priceEvent(B, { listing: { saleType } })
+    ]);
+    assert.equal(events.length, 2);
+  }
+});
+
+test("같은 리스 또는 렌트 월 납입금 조건은 병합한다", () => {
+  for (const saleType of ["LEASE", "RENT"]) {
+    const listing = { saleType, monthlyFeeKrw: 800000 };
+    assert.equal(mergeProfileEvents([
+      priceEvent(A, { listing }),
+      priceEvent(B, { listing })
+    ]).length, 1);
+  }
+});
+
+test("리스와 렌트 월 납입금이 미확인이거나 유효하지 않으면 분리한다", () => {
+  for (const saleType of ["LEASE", "RENT"]) {
+    for (const monthlyFeeKrw of [undefined, null, NaN, -1, "800000"]) {
+      const listing = { saleType, monthlyFeeKrw };
+      assert.equal(mergeProfileEvents([
+        priceEvent(A, { listing }),
+        priceEvent(B, { listing })
+      ]).length, 2);
+    }
+  }
+});
+
+test("가격변동 유형 또는 렌트 월 납입금이 다르면 분리한다", () => {
+  assert.equal(mergeProfileEvents([
+    priceEvent(A),
+    priceEvent(B, { kind: "price_increase" })
+  ]).length, 2);
+  assert.equal(mergeProfileEvents([
+    priceEvent(A, { listing: { saleType: "RENT", monthlyFeeKrw: 800000 } }),
+    priceEvent(B, { listing: { saleType: "RENT", monthlyFeeKrw: 900000 } })
+  ]).length, 2);
+});
+
+test("가격 조건 사유가 다르거나 판정이 없으면 분리한다", () => {
+  assert.equal(mergeProfileEvents([
+    priceEvent(A),
+    priceEvent(B, { listing: { conditionReasons: ["가격 초과"] } })
+  ]).length, 2);
+  const listing = { conditionStatus: undefined, conditionReasons: [] };
+  assert.equal(mergeProfileEvents([
+    priceEvent(A, { listing }),
+    priceEvent(B, { listing })
+  ]).length, 2);
+});
+
+test("Tesla 옵션 표시 여부가 다르면 분리하고 같은 표시 문맥은 병합한다", () => {
+  const tesla = { showTeslaOption: true, listing: { option: "EAP" } };
+  assert.equal(mergeProfileEvents([
+    priceEvent(A, tesla),
+    priceEvent(B, { listing: { option: "EAP" } })
+  ]).length, 2);
+  const [merged] = mergeProfileEvents([priceEvent(A, tesla), priceEvent(B, tesla)]);
+  assert.equal(merged.stateTargets.length, 2);
+  const text = formatTelegramMessage(merged.type, merged.listing, merged);
+  assert.ok(text.includes("EAP"));
+  assert.ok(text.includes("동일 가격변동 매물글 2건"));
+});
+
+test("확정 가격이나 상세 표시가 충돌하는 이벤트는 차량 단위로 병합하지 않는다", () => {
+  for (const overrides of [
+    { previousPriceKrw: null },
+    { newPriceKrw: null },
+    { listing: { priceKrw: 33000000 } },
+    { listing: { detailFailed: true } }
+  ]) {
+    assert.equal(mergeProfileEvents([
+      priceEvent(A), priceEvent(B, overrides)
+    ]).length, 2);
+  }
+});
+
+test("프로필 병합 후 차량 병합에서도 모든 상태 대상을 보존하고 링크를 중복하지 않는다", () => {
+  const events = mergeProfileEvents([
+    priceEvent(A),
+    priceEvent(B),
+    priceEvent(A, { profileId: "profile-b", profileName: "profile-b" }),
+    priceEvent(B, { profileId: "profile-b", profileName: "profile-b" })
+  ]);
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].profileNames, ["profile-a", "profile-b"]);
+  assert.equal(events[0].stateTargets.length, 4);
+  const text = formatTelegramMessage(events[0].type, events[0].listing, events[0]);
+  assert.equal(text.split(detailUrl(A)).length - 1, 1);
+  assert.equal(text.split(detailUrl(B)).length - 1, 1);
+});
+
+test("복수 링크는 기존 URL 정규화를 재사용하며 단일 링크 형식을 보존한다", () => {
+  const event = priceEvent(A);
+  const single = formatTelegramMessage(event.type, event.listing);
+  assert.equal(formatTelegramMessage(event.type, event.listing, {
+    priceChangeListings: [{ url: `${detailUrl(A)}?test=value#anchor` }]
+  }), single);
+  const multiple = formatTelegramMessage(event.type, event.listing, {
+    priceChangeListings: [
+      event.listing,
+      { url: `${detailUrl(B)}?test=value#anchor` },
+      { id: B }
+    ]
+  });
+  assert.equal(multiple, single.replace(detailUrl(A),
+    `동일 가격변동 매물글 2건\n${detailUrl(A)}\n${detailUrl(B)}`));
+});
+
+test("신규 삭제 재등록 현재매물 이벤트는 차량 단위 추가 병합 대상이 아니다", () => {
+  for (const kind of ["new", "deleted", "relisted", "current"]) {
+    const events = mergeProfileEvents([
+      priceEvent(A, { kind }), priceEvent(B, { kind })
+    ]);
+    assert.equal(events.length, 2);
+    assert.ok(events.every((event) => event.priceChangeListings === undefined));
+  }
+});
+
+test("복수 프로필의 모든 매물에 같은 전송 ID와 시각을 기록하고 다음 회차 이력을 유지한다", async () => {
+  const profiles = [profile, { ...profile, id: "duplicate-price-second", name: "두 번째 조건" }];
+  let tick = 0;
+  const options = {
+    profiles,
+    nowIso: () => new Date(Date.UTC(2026, 11, 2, 6, 0, tick++)).toISOString()
+  };
+  const baseline = await run(rows(3450, 3450), undefined, options);
+  const changed = await run(rows(3350, 3350), baseline.state, options);
+  assert.equal(changed.sent.length, 1);
+  const records = profiles.flatMap(({ id }) => Object.values(changed.state.profiles[id].listings));
+  assert.equal(records.length, 4);
+  assert.deepEqual([...new Set(records.map((record) => record.telegramMessageId))], [101]);
+  assert.deepEqual([...new Set(records.map((record) => record.telegramSentAt))], ["2026-12-02T06:00:00.000Z"]);
+  for (const { id } of profiles) {
+    for (const listingId of [A, B]) {
+      const previous = baseline.state.profiles[id].listings[listingId];
+      const current = changed.state.profiles[id].listings[listingId];
+      assert.equal(current.priceKrw, 33500000);
+      assert.equal(current.firstSeenAt, previous.firstSeenAt);
+      assert.equal(current.isRepresentative, previous.isRepresentative);
+    }
+  }
+  const repeated = await run(rows(3350, 3350), changed.state, options);
+  assert.deepEqual(repeated.sent, []);
+  const increased = await run(rows(3450, 3450), repeated.state, options);
+  assert.equal(increased.sent.length, 1);
+  assert.ok(increased.sent[0].includes("가격 인상"));
+});
+
+test("병합 메시지가 정확히 4096자이면 유지하고 초과하면 링크 손실 없이 분리한다", () => {
+  const initial = mergeProfileEvents([priceEvent(A), priceEvent(B)])[0];
+  const length = formatTelegramMessage(initial.type, initial.listing, initial).length;
+  const padding = "가".repeat(4096 - length);
+  const title = initial.listing.title + padding;
+  const exact = mergeProfileEvents([
+    priceEvent(A, { listing: { title } }),
+    priceEvent(B, { listing: { title } })
+  ]);
+  assert.equal(exact.length, 1);
+  assert.equal(formatTelegramMessage(exact[0].type, exact[0].listing, exact[0]).length, 4096);
+  const warnings = [];
+  const overflow = mergeProfileEvents([
+    priceEvent(A, { listing: { title: title + "가" } }),
+    priceEvent(B, { listing: { title: title + "가" } })
+  ], { warn: (message) => warnings.push(message) });
+  assert.equal(overflow.length, 2);
+  assert.equal(warnings.length, 1);
+  for (const event of overflow) {
+    const text = formatTelegramMessage(event.type, event.listing, event);
+    assert.ok(text.length <= 4096);
+    assert.ok(text.includes(detailUrl(event.listing.id)));
+  }
+});
+
+test("다수 매물글은 길이 한도 안에서 나누고 모든 링크와 각 전송 이력을 보존한다", async () => {
+  const manyRows = Array.from({ length: 100 }, (_, index) => ({
+    id: String(91000000 + index), price: 3450
+  }));
+  const baseline = await run(manyRows);
+  let tick = 0;
+  const changed = await run(manyRows.map((row) => ({ ...row, price: 3350 })), baseline.state, {
+    nowIso: () => new Date(Date.UTC(2026, 11, 2, 7, 0, tick++)).toISOString()
+  });
+  assert.ok(changed.sent.length > 1);
+  assert.ok(changed.sent.length < manyRows.length);
+  const urls = changed.sent.flatMap((text) => text.match(/https:\/\/fem\.encar\.com\/cars\/detail\/\d+/g));
+  assert.equal(urls.length, manyRows.length);
+  assert.equal(new Set(urls).size, manyRows.length);
+  const records = changed.state.profiles[profile.id].listings;
+  for (const row of manyRows) {
+    const messageIndex = changed.sent.findIndex((text) => text.includes(detailUrl(row.id)));
+    assert.ok(messageIndex >= 0);
+    assert.equal(records[row.id].priceKrw, 33500000);
+    assert.equal(records[row.id].telegramMessageId, 101 + messageIndex);
+    assert.equal(records[row.id].telegramSentAt,
+      new Date(Date.UTC(2026, 11, 2, 7, 0, messageIndex)).toISOString());
+  }
+  assert.deepEqual((await run(manyRows.map((row) => ({ ...row, price: 3350 })), changed.state)).sent, []);
 });

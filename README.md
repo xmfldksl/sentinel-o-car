@@ -152,6 +152,10 @@ The state uses schema version 2, is separated by profile, and preserves confirme
 
 Vehicle numbers identify the same vehicle, but price increases and decreases are compared only against the last confirmed price of the same listing ID. All observed listing records are retained, including non-representative listings. An existing representative is retained while it remains present. A newly observed listing ID for an already tracked vehicle establishes its own baseline without a new-vehicle or price-change notification. Actual price changes in non-representative listings can also generate notifications for those listing IDs.
 
+Within one collection run, price-change notifications for different listing IDs are combined only when the normalized vehicle number, change type, previous and new prices, known sale type, monthly payment, condition status/reasons, and Tesla option display context match. Unknown vehicle numbers or sale types, and unknown lease/rental monthly payments, keep notifications separate. Existing cross-profile merging for the same listing ID remains in place. Events from different runs are not combined.
+
+A combined notification keeps the existing heading and listing information and shows `동일 가격변동 매물글 N건` followed by every unique normalized listing link. Independent price history is still stored for each listing ID; every state target in the combined notification receives the same Telegram message ID and delivery time. Single-listing messages retain their format. Groups exceeding the sender's 4,096-character limit are split into smaller notifications without dropping links; delivery metadata is recorded per resulting notification. New, deleted, relisted, and `send_current` notifications retain their existing behavior.
+
 Deletion and relisting are detected at the vehicle level. A relisted listing without its own confirmed price history is reported as a relisting with an unknown price comparison, rather than using another listing ID's price.
 
 List-page prices and confirmed detail-page prices are stored separately. Lease and rental monthly payments are not treated as the confirmed sale price when separate structured price information is available. Existing version 2 state is preserved; no state reset is required.
@@ -183,6 +187,11 @@ The local runner runs the test suite before scraping.
 - This project is intended for personal use.
 
 ## Release Notes
+
+### 2026-12-02
+
+- Combined identical price changes for the same vehicle within one run, with all affected listing links and delivery records preserved.
+- Kept independent listing price histories and separate notifications when price, sale, payment, or evaluation context differs or cannot be safely matched.
 
 ### 2026-11-30
 
@@ -369,6 +378,10 @@ data/state.json
 
 차량번호는 동일 차량 식별에 사용하며, 가격 인상·인하는 동일 매물번호의 마지막 확정 가격과만 비교합니다. 비대표 매물글을 포함해 관측한 매물번호별 기록을 보존하며, 기존 대표가 계속 검색되면 대표를 유지합니다. 이미 추적 중인 차량의 새 매물번호는 자체 기준가격만 저장하고 신규·가격변동 알림을 만들지 않습니다. 비대표 매물글의 실제 가격변동도 해당 매물번호와 링크로 알립니다.
 
+같은 수집 회차에서 정규화 차량번호, 가격변동 유형, 이전·변경 가격, 확인된 판매방식, 월 납입금, 조건 판정·사유, Tesla 옵션 표시 문맥이 모두 같은 경우에만 서로 다른 매물글의 가격변동 알림을 통합합니다. 차량번호·판매방식이 미확인이거나 리스·렌트의 월 납입금이 미확인이면 별개로 알립니다. 기존 동일 매물번호의 프로필 간 병합은 유지하며 서로 다른 회차의 이벤트는 통합하지 않습니다.
+
+통합 알림은 기존 머리말과 매물 정보를 유지하고 `동일 가격변동 매물글 N건` 아래 모든 대상 링크를 정규화해 중복 없이 표시합니다. 매물번호별 독립 가격 이력은 그대로 저장하며, 통합 알림의 모든 상태 대상에 동일 Telegram message_id와 전송 시각을 기록합니다. 단일 매물글은 기존 형식을 유지합니다. 전송기의 4,096자 제한을 넘는 그룹은 링크 누락 없이 작은 알림으로 나누고 각 알림 단위로 전송 이력을 기록합니다. 신규·삭제·재등록·`send_current`의 기존 동작은 유지합니다.
+
 삭제·재등록은 차량 단위로 판정합니다. 재등록된 매물번호 자체의 확정 가격 이력이 없으면 다른 매물번호의 가격과 비교하지 않고 `재등록(가격확인불가)`로 표시합니다.
 
 목록 관측가격과 상세 확정 가격을 분리하여 저장합니다. 리스·렌트의 구조화된 매물가격과 월 납입금이 별도로 제공되면 월 납입금을 확정 매물가격으로 취급하지 않습니다. 기존 v2 상태를 유지하므로 상태 초기화는 필요하지 않습니다.
@@ -398,6 +411,11 @@ npm test
 - 개인 사용 목적의 프로젝트입니다.
 
 ## 릴리즈 노트
+
+### 2026-12-02
+
+- 같은 회차의 동일 차량·동일 가격변동 알림을 통합하고 모든 대상 매물글 링크와 전송 이력 보존
+- 매물번호별 독립 가격 이력 유지. 가격·판매방식·월 납입금·판정 문맥이 다르거나 안전하게 확인되지 않으면 별개 알림 유지
 
 ### 2026-11-30
 
