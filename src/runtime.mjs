@@ -1477,15 +1477,15 @@ function getVehiclePriceMergeSignature(event) {
   ]);
 }
 
-function mergeVehiclePriceEvents(events, warn) {
+function mergeVehiclePriceEvents(profileGroups, vehiclePriceSignatures, warn) {
   // One invocation contains only the current collection run. Never cache
   // vehicle signatures across runs or use them to compare listing prices.
   const result = [];
   const groups = new Map();
   let warnedLength = false;
 
-  for (const event of events) {
-    const key = getVehiclePriceMergeSignature(event);
+  for (const [profileKey, event] of profileGroups) {
+    const key = vehiclePriceSignatures.get(profileKey);
     const index = key === null ? undefined : groups.get(key);
 
     if (index !== undefined) {
@@ -1542,6 +1542,7 @@ export function mergeProfileEvents(
   }
 
   const groups = new Map();
+  const vehiclePriceSignatures = new Map();
   const priceSignaturesByBaseKey =
     new Map();
   const warnedPriceConflicts =
@@ -1633,10 +1634,18 @@ export function mergeProfileEvents(
       listingId
     );
     const existing = groups.get(key);
+    const vehiclePriceSignature = getVehiclePriceMergeSignature(event);
 
     if (!existing) {
       groups.set(key, event);
+      vehiclePriceSignatures.set(key, vehiclePriceSignature);
       continue;
+    }
+
+    // Check every original contributor before representative selection can
+    // hide conflicts. Once null, this group stays ineligible for vehicle merging.
+    if (vehiclePriceSignatures.get(key) !== vehiclePriceSignature) {
+      vehiclePriceSignatures.set(key, null);
     }
 
     const existingPrice =
@@ -1736,7 +1745,7 @@ export function mergeProfileEvents(
     groups.set(key, merged);
   }
 
-  return mergeVehiclePriceEvents([...groups.values()], warn);
+  return mergeVehiclePriceEvents(groups, vehiclePriceSignatures, warn);
 }
 
 const RETRYABLE_TELEGRAM_CONNECT_CODES = new Set([

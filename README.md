@@ -154,6 +154,8 @@ Vehicle numbers identify the same vehicle, but price increases and decreases are
 
 Within one collection run, price-change notifications for different listing IDs are combined only when the normalized vehicle number, change type, previous and new prices, known sale type, monthly payment, condition status/reasons, and Tesla option display context match. Unknown vehicle numbers or sale types, and unknown lease/rental monthly payments, keep notifications separate. Existing cross-profile merging for the same listing ID remains in place. Events from different runs are not combined.
 
+Eligibility is checked against every original event in each cross-profile group. If any contributor has conflicting or unknown merge conditions, that group remains separate from other listing IDs even when its selected representative has complete information. The existing same-listing profile merge, representative selection, and conflict warnings are preserved.
+
 A combined notification keeps the existing heading and listing information and shows `동일 가격변동 매물글 N건` followed by every unique normalized listing link. Independent price history is still stored for each listing ID; every state target in the combined notification receives the same Telegram message ID and delivery time. Single-listing messages retain their format. Groups exceeding the sender's 4,096-character limit are split into smaller notifications without dropping links; delivery metadata is recorded per resulting notification. New, deleted, relisted, and `send_current` notifications retain their existing behavior.
 
 Deletion and relisting are detected at the vehicle level. A relisted listing without its own confirmed price history is reported as a relisting with an unknown price comparison, rather than using another listing ID's price.
@@ -379,6 +381,8 @@ data/state.json
 차량번호는 동일 차량 식별에 사용하며, 가격 인상·인하는 동일 매물번호의 마지막 확정 가격과만 비교합니다. 비대표 매물글을 포함해 관측한 매물번호별 기록을 보존하며, 기존 대표가 계속 검색되면 대표를 유지합니다. 이미 추적 중인 차량의 새 매물번호는 자체 기준가격만 저장하고 신규·가격변동 알림을 만들지 않습니다. 비대표 매물글의 실제 가격변동도 해당 매물번호와 링크로 알립니다.
 
 같은 수집 회차에서 정규화 차량번호, 가격변동 유형, 이전·변경 가격, 확인된 판매방식, 월 납입금, 조건 판정·사유, Tesla 옵션 표시 문맥이 모두 같은 경우에만 서로 다른 매물글의 가격변동 알림을 통합합니다. 차량번호·판매방식이 미확인이거나 리스·렌트의 월 납입금이 미확인이면 별개로 알립니다. 기존 동일 매물번호의 프로필 간 병합은 유지하며 서로 다른 회차의 이벤트는 통합하지 않습니다.
+
+각 프로필 병합 그룹에 포함된 모든 원본 이벤트의 병합 조건을 확인합니다. 하나라도 조건이 충돌하거나 미확인이면 선택된 대표 정보가 완전하더라도 다른 매물번호와 추가 통합하지 않습니다. 동일 매물번호의 기존 프로필 병합·대표 선정·충돌 경고는 유지합니다.
 
 통합 알림은 기존 머리말과 매물 정보를 유지하고 `동일 가격변동 매물글 N건` 아래 모든 대상 링크를 정규화해 중복 없이 표시합니다. 매물번호별 독립 가격 이력은 그대로 저장하며, 통합 알림의 모든 상태 대상에 동일 Telegram message_id와 전송 시각을 기록합니다. 단일 매물글은 기존 형식을 유지합니다. 전송기의 4,096자 제한을 넘는 그룹은 링크 누락 없이 작은 알림으로 나누고 각 알림 단위로 전송 이력을 기록합니다. 신규·삭제·재등록·`send_current`의 기존 동작은 유지합니다.
 

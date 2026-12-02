@@ -632,3 +632,140 @@ test("다수 매물글은 길이 한도 안에서 나누고 모든 링크와 각
   }
   assert.deepEqual((await run(manyRows.map((row) => ({ ...row, price: 3350 })), changed.state)).sent, []);
 });
+
+function assertAmbiguousProfileGroup(confirmedListing, conflictingListing) {
+  const confirmed = priceEvent(A, {
+    profileId: "confirmed-profile",
+    profileName: "확인 프로필",
+    observedAt: "2026-12-02T05:47:02.000Z",
+    listing: confirmedListing
+  });
+  const conflicting = priceEvent(A, {
+    profileId: "conflicting-profile",
+    profileName: "충돌 프로필",
+    observedAt: "2026-12-02T05:47:01.000Z",
+    listing: conflictingListing
+  });
+  const other = priceEvent(B, { listing: confirmedListing });
+
+  // Cover every arrival order, including B appearing before A's conflict.
+  for (const pair of [[confirmed, conflicting], [conflicting, confirmed]]) {
+    for (const position of [0, 1, 2]) {
+      const inputs = [...pair];
+      inputs.splice(position, 0, other);
+      const snapshot = structuredClone(inputs);
+      const events = mergeProfileEvents(inputs);
+      assert.equal(events.length, 2);
+      const a = events.find((event) => event.listingId === A);
+      const b = events.find((event) => event.listingId === B);
+      assert.deepEqual(a.listing, confirmed.listing);
+      assert.deepEqual(a.profileNames.toSorted(), ["충돌 프로필", "확인 프로필"].toSorted());
+      assert.deepEqual(a.stateTargets.map((target) => target.profileId).toSorted(),
+        ["confirmed-profile", "conflicting-profile"]);
+      assert.ok(a.stateTargets.every((target) => target.stateListingId === A));
+      assert.deepEqual(b.stateTargets, [{ profileId: "profile-a", stateListingId: B }]);
+      const messages = events.map((event) => formatTelegramMessage(event.type, event.listing, event));
+      for (const id of [A, B]) {
+        assert.equal(messages.join("\n").split(detailUrl(id)).length - 1, 1);
+      }
+      assert.ok(messages.every((message) => !message.includes("동일 가격변동 매물글")));
+      assert.deepEqual(inputs, snapshot);
+    }
+  }
+}
+
+test("프로필 판매방식 충돌은 일반 판매 대표가 선택돼도 차량 추가 병합을 막는다", () => {
+  assertAmbiguousProfileGroup({}, { saleType: "LEASE", monthlyFeeKrw: 800000 });
+});
+
+test("프로필 월 납입금 충돌은 대표 선정 후에도 차량 추가 병합을 막는다", () => {
+  assertAmbiguousProfileGroup(
+    { saleType: "LEASE", monthlyFeeKrw: 800000 },
+    { saleType: "LEASE", monthlyFeeKrw: 900000 }
+  );
+});
+
+test("프로필 차량번호 충돌은 대표 선정 후에도 차량 추가 병합을 막는다", () => {
+  assertAmbiguousProfileGroup({}, { vehicleNo: "34나5678" });
+});
+
+test("프로필 판매방식 확인과 미확인 혼재는 대표가 확인 정보여도 분리한다", () => {
+  for (const saleType of [undefined, null, "UNKNOWN"]) {
+    assertAmbiguousProfileGroup({}, { saleType });
+  }
+});
+
+test("프로필 월 납입금 확인과 미확인 혼재는 대표가 확인 정보여도 분리한다", () => {
+  for (const monthlyFeeKrw of [undefined, null]) {
+    assertAmbiguousProfileGroup(
+      { saleType: "LEASE", monthlyFeeKrw: 800000 },
+      { saleType: "LEASE", monthlyFeeKrw }
+    );
+  }
+});
+
+test("프로필 차량번호 확인과 미확인 혼재는 대표가 확인 정보여도 분리한다", () => {
+  for (const vehicleNo of [undefined, null, "미확인"]) {
+    assertAmbiguousProfileGroup({}, { vehicleNo });
+  }
+});
+
+test("세 프로필 병합 중 생긴 충돌은 이후 정상 정보로 대표가 교체돼도 유지된다", () => {
+  for (const listing of [{ saleType: "LEASE", monthlyFeeKrw: 800000 }, { vehicleNo: null }]) {
+    const events = mergeProfileEvents([
+      priceEvent(A),
+      priceEvent(A, { profileId: "second", listing }),
+      priceEvent(A, { profileId: "third", observedAt: "2026-12-02T05:47:03.000Z" }),
+      priceEvent(B)
+    ]);
+    assert.equal(events.length, 2);
+    assert.equal(events[0].profileId, "third");
+    assert.equal(events[0].stateTargets.length, 3);
+    assert.ok(events[0].stateTargets.every((target) => target.stateListingId === A));
+    assert.deepEqual(events[1].stateTargets, [{ profileId: "profile-a", stateListingId: B }]);
+  }
+});
+
+test("원본 매물가격 충돌 경고와 대표 선택을 유지하며 차량 추가 병합만 막는다", () => {
+  const warnings = [];
+  const events = mergeProfileEvents([
+    priceEvent(A, { profileId: "older", listing: { priceKrw: 33000000 } }),
+    priceEvent(A, { observedAt: "2026-12-02T05:47:02.000Z" }),
+    priceEvent(B)
+  ], { warn: (message) => warnings.push(message) });
+  assert.equal(events.length, 2);
+  assert.equal(events[0].listing.priceKrw, 33500000);
+  assert.equal(events[0].stateTargets.length, 2);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /Conflicting listing prices.*representative priority/);
+});
+
+test("원본 상세 실패 표시 충돌도 대표 선정으로 사라지지 않는다", () => {
+  assertAmbiguousProfileGroup({}, { detailFailed: true });
+});
+
+test("원본 병합 조건이 같으면 정규화 차량번호와 복수 프로필의 모든 링크·대상을 병합한다", () => {
+  const events = mergeProfileEvents([
+    priceEvent(A),
+    priceEvent(B),
+    priceEvent(A, {
+      profileId: "second",
+      profileName: "second",
+      observedAt: "2026-12-02T05:47:02.000Z",
+      listing: { vehicleNo: " 12 가-3456 " }
+    }),
+    priceEvent(B, { profileId: "second", profileName: "second" })
+  ]);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].listing.id, A);
+  assert.equal(events[0].observedAt, "2026-12-02T05:47:02.000Z");
+  assert.deepEqual(events[0].profileNames.toSorted(), ["profile-a", "second"]);
+  assert.deepEqual(events[0].stateTargets.map(({ profileId, stateListingId }) =>
+    `${profileId}:${stateListingId}`).toSorted(),
+    [`profile-a:${A}`, `profile-a:${B}`, `second:${A}`, `second:${B}`]);
+  const text = formatTelegramMessage(events[0].type, events[0].listing, events[0]);
+  assert.ok(text.includes("동일 가격변동 매물글 2건"));
+  for (const id of [A, B]) {
+    assert.equal(text.split(detailUrl(id)).length - 1, 1);
+  }
+});
